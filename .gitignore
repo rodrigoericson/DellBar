@@ -1,0 +1,8 @@
+.DS_Store
+*.app/
+cache/
+backup-*/
+*.log
+log
+*.zip
+Leia-me.txt

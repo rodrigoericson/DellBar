@@ -1,0 +1,38 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="1040" height="340" viewBox="0 0 1040 340">
+<defs>
+<linearGradient id="sky" x2="1" y2=".6"><stop stop-color="#101942"/><stop offset=".53" stop-color="#3656bf"/><stop offset="1" stop-color="#7caffe"/></linearGradient>
+<linearGradient id="wave" x2=".7" y2="1"><stop stop-color="#90edff"/><stop offset="1" stop-color="#404ecd"/></linearGradient>
+<g id="grid"><rect width="6" height="6" rx="2"/><rect x="9" width="6" height="6" rx="2"/><rect x="18" width="6" height="6" rx="2"/></g>
+<g id="dots"><use xlink:href="#grid"/><use xlink:href="#grid" y="9"/><use xlink:href="#grid" y="18"/></g>
+</defs>
+<rect width="1040" height="340" rx="24" fill="url(#sky)"/>
+<path d="M80 309C460 313 732 108 1040 40V309Z" fill="url(#wave)"/>
+<path d="M490 309Q732 293 1040 143V309Z" fill="#c3e9ff" opacity=".5"/>
+<g font-family="Helvetica,Arial,sans-serif" fill="white">
+<text x="54" y="137" font-size="78" font-weight="bold" letter-spacing="-4">DellBar</text>
+<text x="58" y="180" font-size="23">Seu Mac, de ponta a ponta.</text>
+<rect x="470" y="24" width="522" height="242" rx="22" fill="#f9fcff" fill-opacity=".91" stroke="white"/>
+<path d="M643 36V254" stroke="#bfc9de"/>
+<g fill="#1c2943" font-size="15">
+<text x="493" y="57" font-weight="bold">Favoritos</text>
+<text x="493" y="91">Aplicativos</text><text x="493" y="120">Documentos</text>
+<rect x="481" y="130" width="150" height="29" rx="8" fill="#2864dc" opacity=".12"/>
+<text x="493" y="150" fill="#1255b8">Downloads</text>
+<text x="493" y="194" font-weight="bold">Localizações</text><text x="493" y="225">iCloud Drive</text>
+<rect x="663" y="42" width="309" height="32" rx="15" fill="#fff" stroke="#84acf3" stroke-width="2"/>
+<text x="678" y="63" fill="#536378">Pesquisar aplicativos</text>
+<text x="666" y="102" font-weight="bold">Recentes</text>
+<text x="666" y="192" font-weight="bold">Todos os aplicativos</text>
+<text x="680" y="227">Ajustes do Sistema</text>
+</g>
+<path d="M0 282H1040V316Q1040 340 1016 340H24Q0 340 0 316Z" fill="#f4f9ff" opacity=".94"/>
+<g fill="#232b40" transform="translate(25 299)"><use xlink:href="#dots"/></g>
+<g transform="translate(670 119)"><g id="apps" font-size="21" font-weight="bold" text-anchor="middle">
+<rect width="38" height="38" rx="10" fill="#267bff"/><text x="19" y="26">F</text>
+<rect x="60" width="38" height="38" rx="10" fill="#172134"/><text x="79" y="25">›_</text>
+<rect x="120" width="38" height="38" rx="10" fill="#ee6640"/><text x="139" y="26">M</text>
+<rect x="180" width="38" height="38" rx="10" fill="#268b74"/><text x="199" y="26">C</text>
+</g>
+</g><use xlink:href="#apps" x="84" y="292"/>
+<rect x="92" y="333" width="22" height="3" rx="1.5" fill="#267bff"/>
+</g></svg>
