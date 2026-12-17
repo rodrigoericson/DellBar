@@ -126,7 +126,7 @@ class Launcher:NSPanel,NSSearchFieldDelegate {
     let list=TopDown()
     let heading=NSTextField(labelWithString:"")
     let recentView=NSView(frame:NSRect(x:14,y:355,width:392,height:114))
-    var apps=[URL](),matches=[URL](),rows=[Tile]()
+    var apps=[CatalogEntry](),matches=[CatalogEntry](),rows=[Tile]()
     var selected=0
     var outside:Any?
     func name(_ url:URL)->String {
@@ -246,13 +246,13 @@ class Launcher:NSPanel,NSSearchFieldDelegate {
     func openURL(_ url:URL){dismiss();ws.open(url)}
     func show(_ anchor:NSView){
         guard let bar=anchor.window,let owner else{return}
+        owner.windowPreview.dismiss()
         if isVisible && screen==bar.screen {dismiss();return}
         dismiss()
         setFrameOrigin(NSPoint(x:bar.frame.minX+10,y:bar.frame.maxY+9))
         reloadPlaces()
         field.stringValue=""
-        var paths=Set<String>()
-        apps=(owner.installed()+owner.recent()).filter{paths.insert($0.path).inserted}.sorted{name($0).localizedStandardCompare(name($1)) == .orderedAscending}
+        apps=owner.catalog.mergedEntries(recent: owner.recent())
         recentView.subviews=[]
         let last=owner.recent().prefix(5)
         recentView.addSubview(label("Recentes",8,86))
@@ -272,17 +272,17 @@ class Launcher:NSPanel,NSSearchFieldDelegate {
     func filter(){
         let q=field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
         recentView.isHidden = !q.isEmpty
-        matches=q.isEmpty ? apps : apps.filter{name($0).localizedStandardContains(q) || $0.lastPathComponent.dropLast(4).localizedStandardContains(q)}
+        matches=AppCatalogSearch.ranked(apps, query: q)
         let y:CGFloat=q.isEmpty ? 332:444
         heading.frame=NSRect(x:22,y:y,width:378,height:20)
         heading.stringValue=q.isEmpty ? "Todos os aplicativos" : (matches.isEmpty ? "Nenhum aplicativo encontrado" : "Resultados")
         scroll.frame=NSRect(x:14,y:57,width:392,height:y-62)
         rows=[];list.subviews=[];selected=0
         list.frame=NSRect(x:0,y:0,width:scroll.contentSize.width,height:max(scroll.contentSize.height,CGFloat(matches.count)*40))
-        for (i,u) in matches.enumerated(){
-            let b=Tile(0,list.frame.width-5,name(u),owner?.icon(u,26)){[weak self] in self?.openURL(u)}
+        for (i,entry) in matches.enumerated(){
+            let b=Tile(0,list.frame.width-5,entry.name,owner?.icon(entry.url,26)){[weak self] in self?.openURL(entry.url)}
             b.frame.origin.y=CGFloat(i)*40+2;b.frame.origin.x=3
-            b.imagePosition = .imageLeft;b.title="  "+name(u);b.alignment = .left
+            b.imagePosition = .imageLeft;b.title="  "+entry.name;b.alignment = .left
             b.contentTintColor = .labelColor;b.cell?.lineBreakMode = .byTruncatingTail
             list.addSubview(b);rows.append(b)
         }
@@ -292,7 +292,7 @@ class Launcher:NSPanel,NSSearchFieldDelegate {
         for (i,b) in rows.enumerated(){b.layer?.backgroundColor = i==selected ? accent.withAlphaComponent(0.19).cgColor : nil}
         if rows.indices.contains(selected){list.scrollToVisible(rows[selected].frame)}
     }
-    @objc func enter(){if matches.indices.contains(selected){openURL(matches[selected])}}
+    @objc func enter(){if matches.indices.contains(selected){openURL(matches[selected].url)}}
     func control(_ control:NSControl,textView:NSTextView,doCommandBy cmd:Selector)->Bool {
         switch cmd {
         case #selector(NSResponder.moveUp(_:)):selected=max(0,selected-1)
@@ -304,8 +304,211 @@ class Launcher:NSPanel,NSSearchFieldDelegate {
         highlight();return true
     }
 }
+final class PreviewCard: NSButton {
+    var run: () -> Void = {}
+    var hover = false { didSet { needsDisplay = true } }
+    private let thumbView = NSImageView()
+    private let placeholderView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+
+    init(frame: NSRect, title: String, icon: NSImage, dimmed: Bool, action: @escaping () -> Void) {
+        super.init(frame: frame)
+        isBordered = false
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        self.title = ""
+        toolTip = title
+        setAccessibilityLabel(title)
+        target = self
+        self.action = #selector(fire)
+        run = action
+
+        let thumbFrame = NSRect(x: 8, y: 32, width: frame.width - 16, height: frame.height - 40)
+        let backdrop = NSView(frame: thumbFrame)
+        backdrop.wantsLayer = true
+        backdrop.layer?.cornerRadius = 8
+        backdrop.layer?.masksToBounds = true
+        backdrop.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.06).cgColor
+        backdrop.alphaValue = dimmed ? 0.72 : 1.0
+        addSubview(backdrop)
+
+        thumbView.frame = backdrop.bounds
+        thumbView.imageScaling = .scaleProportionallyUpOrDown
+        thumbView.imageAlignment = .alignCenter
+        backdrop.addSubview(thumbView)
+
+        let iconSize: CGFloat = 40
+        placeholderView.frame = NSRect(
+            x: round((backdrop.bounds.width - iconSize) / 2),
+            y: round((backdrop.bounds.height - iconSize) / 2),
+            width: iconSize,
+            height: iconSize
+        )
+        placeholderView.image = icon
+        placeholderView.imageScaling = .scaleProportionallyUpOrDown
+        backdrop.addSubview(placeholderView)
+
+        titleLabel.frame = NSRect(x: 10, y: 8, width: frame.width - 20, height: 18)
+        titleLabel.stringValue = title
+        titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        titleLabel.textColor = dimmed ? .secondaryLabelColor : .labelColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.alignment = .center
+        addSubview(titleLabel)
+
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.activeAlways, .mouseEnteredAndExited], owner: self))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        return WindowPreviewInteraction.cardHitTest(point: point, bounds: bounds) ? self : nil
+    }
+    override func mouseDown(with event: NSEvent) {
+        run()
+    }
+    @objc func fire() { run() }
+    override func mouseEntered(with event: NSEvent) { hover = true }
+    override func mouseExited(with event: NSEvent) { hover = false }
+
+    func setThumbnail(_ image: NSImage) {
+        thumbView.image = image
+        placeholderView.isHidden = true
+    }
+
+    override func draw(_ rect: NSRect) {
+        let active = hover || isHighlighted
+        layer?.backgroundColor = active ? accent.withAlphaComponent(0.12).cgColor : NSColor.white.withAlphaComponent(0.16).cgColor
+        super.draw(rect)
+    }
+}
+
+final class WindowPreviewPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    weak var owner: Controller?
+    private(set) var activePID: pid_t?
+    private var requestID = 0
+    private var outside: Any?
+    private var cards: [CGWindowID: PreviewCard] = [:]
+
+    init(_ controller: Controller) {
+        owner = controller
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 480, height: 220), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+        isOpaque = false
+        backgroundColor = .clear
+        level = .popUpMenu
+        hasShadow = true
+        hidesOnDeactivate = false
+        appearance = NSAppearance(named: .aqua)
+        collectionBehavior = [.canJoinAllSpaces, .ignoresCycle]
+    }
+
+    func dismiss() {
+        requestID += 1
+        activePID = nil
+        cards.removeAll()
+        if let outside {
+            NSEvent.removeMonitor(outside)
+            self.outside = nil
+        }
+        orderOut(nil)
+    }
+
+    override func cancelOperation(_ sender: Any?) { dismiss() }
+    override func resignKey() {
+        super.resignKey()
+    }
+
+    @objc private func requestPermission() {
+        _ = WindowSystemBridge.requestScreenCaptureAccess()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            ws.open(url)
+        }
+        dismiss()
+    }
+
+    func show(app: NSRunningApplication, icon: NSImage, anchor: NSRect, windows: [WindowSnapshot]) {
+        dismiss()
+        activePID = app.processIdentifier
+        requestID += 1
+        let currentRequest = requestID
+
+        let cardWidth: CGFloat = 236
+        let cardHeight: CGFloat = 176
+        let gap: CGFloat = 10
+        let padding: CGFloat = 12
+        let headerHeight: CGFloat = 30
+        let contentWidth = CGFloat(windows.count) * cardWidth + CGFloat(max(0, windows.count - 1)) * gap
+        let screenFrame = NSScreen.screens.first(where: { $0.frame.intersects(anchor) })?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let maxPanelWidth = max(cardWidth + padding * 2, screenFrame.width - 24)
+        let panelWidth = min(maxPanelWidth, contentWidth + padding * 2)
+        let panelHeight = headerHeight + cardHeight + padding * 2
+
+        let originX = min(max(screenFrame.minX + 12, anchor.midX - panelWidth / 2), screenFrame.maxX - panelWidth - 12)
+        let originY = anchor.maxY + 9
+        setFrame(NSRect(x: originX, y: originY, width: panelWidth, height: panelHeight), display: false)
+
+        let shell = NSView(frame: NSRect(origin: .zero, size: frame.size))
+        let header = NSTextField(labelWithString: "\(app.localizedName ?? "Aplicativo") (\(windows.count))")
+        header.font = .systemFont(ofSize: 12, weight: .semibold)
+        header.textColor = .labelColor
+        header.frame = NSRect(x: padding + 2, y: panelHeight - headerHeight - 2, width: panelWidth - 170, height: 18)
+        shell.addSubview(header)
+
+        if !WindowSystemBridge.hasScreenCaptureAccess() {
+            let allow = Tile(panelWidth - 152, 140, "Permitir miniaturas…", nil) { [weak self] in
+                self?.requestPermission()
+            }
+            allow.frame = NSRect(x: panelWidth - 152, y: panelHeight - headerHeight - 6, width: 140, height: 24)
+            allow.font = .systemFont(ofSize: 11, weight: .medium)
+            shell.addSubview(allow)
+        }
+
+        let scroll = NSScrollView(frame: NSRect(x: padding, y: padding, width: panelWidth - padding * 2, height: cardHeight))
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = contentWidth > scroll.frame.width
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+
+        let doc = NSView(frame: NSRect(x: 0, y: 0, width: max(scroll.frame.width, contentWidth), height: cardHeight))
+        for (index, snapshot) in windows.enumerated() {
+            let x = CGFloat(index) * (cardWidth + gap)
+            let card = PreviewCard(
+                frame: NSRect(x: x, y: 0, width: cardWidth, height: cardHeight),
+                title: snapshot.title,
+                icon: icon,
+                dimmed: !snapshot.isOnScreen
+            ) { [weak self] in
+                self?.dismiss()
+                _ = WindowSystemBridge.focus(snapshot, app: app)
+            }
+            doc.addSubview(card)
+            cards[snapshot.windowID] = card
+        }
+        scroll.documentView = doc
+        shell.addSubview(scroll)
+        contentView = glass(shell, radius: 18)
+
+        makeKeyAndOrderFront(nil)
+        outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            self?.dismiss()
+        }
+
+        WindowSystemBridge.captureThumbnails(for: windows, maxSize: CGSize(width: 220, height: 136)) { [weak self] images in
+            guard let self, self.requestID == currentRequest else { return }
+            for (windowID, image) in images {
+                self.cards[windowID]?.setThumbnail(image)
+            }
+        }
+    }
+}
 class Controller:NSObject,NSApplicationDelegate {
     let shortcut=Shortcut()
+    let catalog=AppCatalog(
+        roots:["/Applications","/System/Applications","/System/Applications/Utilities",home.path+"/Applications"].map{URL(fileURLWithPath:$0)},
+        extraApps:[URL(fileURLWithPath:"/System/Library/CoreServices/Finder.app")]
+    )
     @objc func permission(){
         if let url=URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {ws.open(url)}
     }
@@ -322,6 +525,7 @@ class Controller:NSObject,NSApplicationDelegate {
         if let view=panel?.contentView {launcher.show(view)}
     }
     lazy var launcher=Launcher(self)
+    lazy var windowPreview=WindowPreviewPanel(self)
     @objc func clearRecent(){ prefs.set([String](),forKey:"recentApps") }
     func recent()->[URL]{
         (prefs.stringArray(forKey:"recentApps") ?? []).filter{FileManager.default.fileExists(atPath:$0)}.map{URL(fileURLWithPath:$0)}
@@ -343,9 +547,14 @@ class Controller:NSObject,NSApplicationDelegate {
         ws.notificationCenter.addObserver(self,selector:#selector(activated),name:NSWorkspace.didActivateApplicationNotification,object:nil)
         if let a=ws.frontmostApplication {remember(a)}
         shortcut.start { [weak self] in self?.showFromKeyboard() }
+        for event in [NSWorkspace.didLaunchApplicationNotification,NSWorkspace.didTerminateApplicationNotification] {
+            ws.notificationCenter.addObserver(self,selector:#selector(invalidateCatalog),name:event,object:nil)
+        }
         for event in [NSWorkspace.didLaunchApplicationNotification,NSWorkspace.didTerminateApplicationNotification,NSWorkspace.didActivateApplicationNotification,NSWorkspace.activeSpaceDidChangeNotification] {
             ws.notificationCenter.addObserver(self,selector:#selector(refresh),name:event,object:nil)
         }
+        ws.notificationCenter.addObserver(self,selector:#selector(dismissPreview),name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(dismissPreview),name:NSApplication.didChangeScreenParametersNotification,object:nil)
         NotificationCenter.default.addObserver(self,selector:#selector(refresh),name:NSApplication.didChangeScreenParametersNotification,object:nil)
         refresh()
         Timer.scheduledTimer(withTimeInterval:2,repeats:true){[weak self] _ in
@@ -361,8 +570,25 @@ class Controller:NSObject,NSApplicationDelegate {
     func icon(_ u:URL,_ size:CGFloat)->NSImage{
         let i=ws.icon(forFile:u.path);i.size=NSSize(width:size,height:size);return i
     }
-    func launch(_ u:URL){
-        if let a=ws.runningApplications.first(where:{$0.bundleURL?.path == u.path}),a.isActive,a.activationPolicy == .regular {a.hide();return}
+    @objc func dismissPreview(){windowPreview.dismiss()}
+    func launch(_ u:URL,from anchor:NSView? = nil){
+        if let a=ws.runningApplications.first(where:{$0.bundleURL?.path == u.path}),a.activationPolicy == .regular {
+            let windows=WindowSystemBridge.windows(for: a)
+            if WindowPreviewPolicy.shouldShowPreview(windowCount: windows.count),let anchor,let bar=anchor.window {
+                if windowPreview.isVisible && windowPreview.activePID == a.processIdentifier {
+                    windowPreview.dismiss()
+                    return
+                }
+                launcher.dismiss()
+                let rect=bar.convertToScreen(anchor.frame)
+                windowPreview.show(app:a,icon:icon(u,36),anchor:rect,windows:windows)
+                return
+            }
+            windowPreview.dismiss()
+            if a.isActive {a.hide();return}
+        } else {
+            windowPreview.dismiss()
+        }
         ws.open(u)
     }
     func item(_ name:String,_ action:Selector,_ u:URL?=nil)->NSMenuItem{
@@ -377,15 +603,7 @@ class Controller:NSObject,NSApplicationDelegate {
     @objc func toggle(){prefs.set(!prefs.bool(forKey:"single"),forKey:"single");refresh()}
     @objc func quit(){NSApp.terminate(nil)}
     func menu(_ v:NSView){launcher.show(v)}
-    func installed()->[URL]{
-        var apps:[URL]=[]
-        for dir in ["/Applications","/System/Applications","/System/Applications/Utilities",home.path+"/Applications"] {
-            let files = (try? FileManager.default.contentsOfDirectory(at:URL(fileURLWithPath:dir),includingPropertiesForKeys:nil)) ?? []
-            for file in files where file.pathExtension=="app" && file.lastPathComponent != "DellBar.app" {apps.append(file)}
-        }
-        apps.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        return apps+[URL(fileURLWithPath:"/System/Library/CoreServices/Finder.app")]
-    }
+    @objc func invalidateCatalog(){catalog.invalidate()}
     @objc func refresh(){
         let running=ws.runningApplications.filter{$0.activationPolicy == .regular}
         var urls=pins.filter{FileManager.default.fileExists(atPath:$0)}.map{URL(fileURLWithPath:$0)}
@@ -411,6 +629,7 @@ class Controller:NSObject,NSApplicationDelegate {
             for (i,u) in urls.enumerated(){
                 let a=running.first{$0.bundleURL?.path==u.path}
                 let t=Tile(63+CGFloat(i)*w,w-3,a?.localizedName ?? u.deletingPathExtension().lastPathComponent,icon(u,min(29,w-4)),a?.isActive ?? false,a != nil){[weak self] in self?.launch(u)}
+                t.run={[weak self,weak t] in self?.launch(u,from:t)}
                 let m=NSMenu();m.addItem(item(pins.contains(u.path) ? "Desafixar" : "Fixar na barra",#selector(pin),u));t.menu=m;v.addSubview(t)
             }
             p.orderFrontRegardless()

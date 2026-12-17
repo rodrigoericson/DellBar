@@ -18,7 +18,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 PLIST
 mkdir -p cache
 for arch in x86_64 arm64; do
-  swiftc -target "$arch-apple-macosx26.0" -O -module-cache-path "$PWD/cache" main.swift Shortcut.swift -o "cache/DellBar-$arch"
+  swiftc -target "$arch-apple-macosx26.0" -O -module-cache-path "$PWD/cache" main.swift Shortcut.swift Catalog.swift WindowPreview.swift -framework ScreenCaptureKit -framework ApplicationServices -o "cache/DellBar-$arch"
 done
 lipo -create cache/DellBar-x86_64 cache/DellBar-arm64 -output "$app/Contents/MacOS/DellBar"
 codesign -fs - "$app"
