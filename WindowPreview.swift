@@ -2,6 +2,26 @@ import Cocoa
 import ScreenCaptureKit
 import ApplicationServices
 
+enum WindowPreviewDiagnostics {
+    private static let path = "/tmp/dellbar-window-preview.log"
+    private static let lock = NSLock()
+
+    static func log(_ message: String) {
+        let line = "[\(String(format: "%.3f", Date().timeIntervalSince1970))] \(message)\n"
+        guard let data = line.data(using: .utf8) else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        let fileManager = FileManager.default
+        if !fileManager.fileExists(atPath: path) {
+            fileManager.createFile(atPath: path, contents: nil)
+        }
+        guard let handle = FileHandle(forWritingAtPath: path) else { return }
+        handle.seekToEndOfFile()
+        handle.write(data)
+        try? handle.close()
+    }
+}
+
 struct WindowSnapshot: Equatable {
     let windowID: CGWindowID
     let ownerPID: pid_t
@@ -90,6 +110,12 @@ enum WindowListFilter {
 }
 
 enum WindowPreviewPolicy {
+    static let focusActivationOptions: NSApplication.ActivationOptions = []
+
+    static func shouldDismissAfterFocus(_ focused: Bool) -> Bool {
+        focused
+    }
+
     static func shouldShowPreview(windowCount: Int) -> Bool {
         windowCount >= 2
     }
@@ -128,6 +154,10 @@ enum WindowPreviewPolicy {
 }
 
 enum WindowPreviewInteraction {
+    static func cardPoint(_ point: CGPoint, in frame: CGRect) -> CGPoint {
+        CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+    }
+
     static func cardHitTest(point: CGPoint, bounds: CGRect) -> Bool {
         bounds.contains(point)
     }
@@ -136,7 +166,9 @@ enum WindowPreviewInteraction {
 enum WindowSystemBridge {
     static func windows(for app: NSRunningApplication) -> [WindowSnapshot] {
         let info = (CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
-        return WindowListFilter.eligibleWindows(from: info, pid: app.processIdentifier, fallbackTitle: app.localizedName ?? "Aplicativo")
+        let result = WindowListFilter.eligibleWindows(from: info, pid: app.processIdentifier, fallbackTitle: app.localizedName ?? "Aplicativo")
+        WindowPreviewDiagnostics.log("windows pid=\(app.processIdentifier) bundle=\(app.bundleURL?.path ?? "-") count=\(result.count) ids=\(result.map { String($0.windowID) }.joined(separator: ","))")
+        return result
     }
 
     static func hasScreenCaptureAccess() -> Bool {
@@ -179,8 +211,10 @@ enum WindowSystemBridge {
     }
 
     static func focus(_ snapshot: WindowSnapshot, app: NSRunningApplication) -> Bool {
+        WindowPreviewDiagnostics.log("focus start id=\(snapshot.windowID) pid=\(app.processIdentifier) title=\(snapshot.title) trusted=\(AXIsProcessTrusted())")
         app.unhide()
-        _ = app.activate(options: [.activateAllWindows])
+        let activated = app.activate(options: WindowPreviewPolicy.focusActivationOptions)
+        WindowPreviewDiagnostics.log("focus activated=\(activated)")
         guard AXIsProcessTrusted() else { return false }
         let application = AXUIElementCreateApplication(app.processIdentifier)
         var value: CFTypeRef?
@@ -196,16 +230,28 @@ enum WindowSystemBridge {
             var origin = CGPoint.zero
             var size = CGSize.zero
             let frame: CGRect?
-            if let posValue, let sizeValue,
-               AXValueGetValue(posValue as! AXValue, .cgPoint, &origin),
-               AXValueGetValue(sizeValue as! AXValue, .cgSize, &size) {
-                frame = CGRect(origin: origin, size: size)
+            if let posValue,
+               let sizeValue,
+               CFGetTypeID(posValue) == AXValueGetTypeID(),
+               CFGetTypeID(sizeValue) == AXValueGetTypeID() {
+                let position = posValue as! AXValue
+                let dimensions = sizeValue as! AXValue
+                if AXValueGetValue(position, .cgPoint, &origin),
+                   AXValueGetValue(dimensions, .cgSize, &size) {
+                    frame = CGRect(origin: origin, size: size)
+                } else {
+                    frame = nil
+                }
             } else {
                 frame = nil
             }
             return (titleValue as? String, frame)
         }
-        guard let index = WindowPreviewPolicy.bestMatchingAXIndex(target: snapshot, candidates: candidates) else { return false }
+        guard let index = WindowPreviewPolicy.bestMatchingAXIndex(target: snapshot, candidates: candidates) else {
+            WindowPreviewDiagnostics.log("focus candidates=\(candidates.count) matched=nil")
+            return false
+        }
+        WindowPreviewDiagnostics.log("focus candidates=\(candidates.count) matched=\(index)")
         let element = elements[index]
         var minimized: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &minimized) == .success,
@@ -213,6 +259,8 @@ enum WindowSystemBridge {
             _ = AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, false as CFTypeRef)
         }
         _ = AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, true as CFTypeRef)
-        return AXUIElementPerformAction(element, kAXRaiseAction as CFString) == .success
+        let raised = AXUIElementPerformAction(element, kAXRaiseAction as CFString) == .success
+        WindowPreviewDiagnostics.log("focus raise=\(raised)")
+        return raised
     }
 }

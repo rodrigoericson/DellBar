@@ -32,3 +32,15 @@ for key: Int64 in [59,62] {
     precondition(!event(55,[],90_000_000))
 }
 print("Control OK. Seleção local: " + StartKey.configured().title)
+
+precondition(RunningIndicatorPolicy.style(running: false, selected: false) == nil)
+let idleIndicator = RunningIndicatorPolicy.style(running: true, selected: false)
+precondition(idleIndicator?.diameter == 5)
+precondition(idleIndicator?.isActive == false)
+let activeIndicator = RunningIndicatorPolicy.style(running: true, selected: true)
+precondition(activeIndicator?.diameter == 7)
+precondition(activeIndicator?.isActive == true)
+let indicatorFrame = RunningIndicatorPolicy.frame(for: activeIndicator!, width: 40)
+precondition(indicatorFrame.maxX == 37)
+precondition(indicatorFrame.maxY == 34)
+print("Running indicator policy OK")
