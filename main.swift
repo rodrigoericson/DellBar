@@ -4,6 +4,23 @@ let prefs = UserDefaults.standard
 let accent = NSColor(srgbRed:0.025, green:0.30, blue:0.68, alpha:1)
 let home = FileManager.default.homeDirectoryForCurrentUser
 let barHeight: CGFloat = 42
+struct RunningIndicatorStyle: Equatable {
+    let diameter: CGFloat
+    let isActive: Bool
+    let glowRadius: CGFloat
+}
+enum RunningIndicatorPolicy {
+    static let layerName = "runningIndicator"
+    static func style(running: Bool, selected: Bool) -> RunningIndicatorStyle? {
+        guard running else { return nil }
+        return selected
+            ? RunningIndicatorStyle(diameter: 7, isActive: true, glowRadius: 4)
+            : RunningIndicatorStyle(diameter: 5, isActive: false, glowRadius: 1.5)
+    }
+    static func frame(for style: RunningIndicatorStyle, width: CGFloat) -> CGRect {
+        CGRect(x: width - style.diameter - 3, y: 27, width: style.diameter, height: style.diameter)
+    }
+}
 class Tile:NSButton {
     var run:()->Void = {}
     var hover = false { didSet { needsDisplay = true } }
@@ -15,13 +32,24 @@ class Tile:NSButton {
         font = .systemFont(ofSize:13,weight:.medium); contentTintColor = .labelColor
         target=self; self.action=#selector(fire); run=action
         if selected { layer?.backgroundColor=accent.withAlphaComponent(0.14).cgColor }
-        if running {
-            let line=CALayer(); let n:CGFloat=selected ? 21 : 6
-            line.frame=CGRect(x:(width-n)/2,y:0,width:n,height:2.5)
-            line.cornerRadius=1.25; line.backgroundColor=(selected ? accent : NSColor(white:0.36,alpha:1)).cgColor
-            layer?.addSublayer(line)
-        }
+        applyRunningIndicator(running: running, selected: selected, width: width)
         addTrackingArea(NSTrackingArea(rect:bounds,options:[.activeAlways,.mouseEnteredAndExited],owner:self))
+    }
+    func applyRunningIndicator(running: Bool, selected: Bool, width: CGFloat) {
+        layer?.sublayers?.removeAll { $0.name == RunningIndicatorPolicy.layerName }
+        guard let style = RunningIndicatorPolicy.style(running: running, selected: selected) else { return }
+        let dot = CALayer()
+        dot.name = RunningIndicatorPolicy.layerName
+        dot.frame = RunningIndicatorPolicy.frame(for: style, width: width)
+        dot.cornerRadius = style.diameter / 2
+        dot.backgroundColor = NSColor.systemRed.cgColor
+        dot.borderWidth = style.isActive ? 0.8 : 0.6
+        dot.borderColor = NSColor.white.withAlphaComponent(style.isActive ? 0.9 : 0.7).cgColor
+        dot.shadowColor = NSColor.systemRed.cgColor
+        dot.shadowOpacity = style.isActive ? 0.95 : 0.55
+        dot.shadowRadius = style.glowRadius
+        dot.shadowOffset = .zero
+        layer?.addSublayer(dot)
     }
     required init?(coder:NSCoder){ fatalError() }
     @objc func fire(){run()}
@@ -362,7 +390,8 @@ final class PreviewCard: NSButton {
     required init?(coder: NSCoder) { fatalError() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? {
-        return WindowPreviewInteraction.cardHitTest(point: point, bounds: bounds) ? self : nil
+        let localPoint = convert(point, from: superview)
+        return WindowPreviewInteraction.cardHitTest(point: localPoint, bounds: bounds) ? self : nil
     }
     override func mouseDown(with event: NSEvent) {
         run()
@@ -405,6 +434,7 @@ final class WindowPreviewPanel: NSPanel {
     }
 
     func dismiss() {
+        WindowPreviewDiagnostics.log("panel dismiss visible=\(isVisible) pid=\(activePID.map(String.init) ?? "-")")
         requestID += 1
         activePID = nil
         cards.removeAll()
@@ -480,8 +510,11 @@ final class WindowPreviewPanel: NSPanel {
                 icon: icon,
                 dimmed: !snapshot.isOnScreen
             ) { [weak self] in
-                self?.dismiss()
-                _ = WindowSystemBridge.focus(snapshot, app: app)
+                let focused = WindowSystemBridge.focus(snapshot, app: app)
+                WindowPreviewDiagnostics.log("card click id=\(snapshot.windowID) title=\(snapshot.title) focused=\(focused)")
+                if WindowPreviewPolicy.shouldDismissAfterFocus(focused) {
+                    self?.dismiss()
+                }
             }
             doc.addSubview(card)
             cards[snapshot.windowID] = card
@@ -490,8 +523,10 @@ final class WindowPreviewPanel: NSPanel {
         shell.addSubview(scroll)
         contentView = glass(shell, radius: 18)
 
+        WindowPreviewDiagnostics.log("panel show frame=\(frame) screen=\(screenFrame) windows=\(windows.count)")
         makeKeyAndOrderFront(nil)
         outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            WindowPreviewDiagnostics.log("panel dismiss cause=globalMouseDown")
             self?.dismiss()
         }
 
@@ -572,8 +607,10 @@ class Controller:NSObject,NSApplicationDelegate {
     }
     @objc func dismissPreview(){windowPreview.dismiss()}
     func launch(_ u:URL,from anchor:NSView? = nil){
+        WindowPreviewDiagnostics.log("launch path=\(u.path) anchor=\(anchor != nil) bar=\(anchor?.window != nil)")
         if let a=ws.runningApplications.first(where:{$0.bundleURL?.path == u.path}),a.activationPolicy == .regular {
             let windows=WindowSystemBridge.windows(for: a)
+            WindowPreviewDiagnostics.log("launch app pid=\(a.processIdentifier) active=\(a.isActive) windows=\(windows.count)")
             if WindowPreviewPolicy.shouldShowPreview(windowCount: windows.count),let anchor,let bar=anchor.window {
                 if windowPreview.isVisible && windowPreview.activePID == a.processIdentifier {
                     windowPreview.dismiss()
@@ -581,10 +618,12 @@ class Controller:NSObject,NSApplicationDelegate {
                 }
                 launcher.dismiss()
                 let rect=bar.convertToScreen(anchor.frame)
+                WindowPreviewDiagnostics.log("preview show pid=\(a.processIdentifier) anchor=\(rect) windows=\(windows.count)")
                 windowPreview.show(app:a,icon:icon(u,36),anchor:rect,windows:windows)
                 return
             }
             windowPreview.dismiss()
+            WindowPreviewDiagnostics.log("preview dismiss fallback active=\(a.isActive)")
             if a.isActive {a.hide();return}
         } else {
             windowPreview.dismiss()
